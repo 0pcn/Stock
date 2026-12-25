@@ -1,11 +1,18 @@
 'use client';
 
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDownToLine, ArrowLeft, ChevronDown, ChevronRight, Flower2, LoaderCircle, Search, X } from 'lucide-react';
-import { dividendEntries, dividendMonths, dividendStocks, dividendTotal, type DividendEntry } from '../lib/dividend-metrics.mjs';
+import { ArrowDownToLine, ArrowLeft, ChevronDown, ChevronRight, Flower2, LoaderCircle, X } from 'lucide-react';
+import { dividendCode, dividendEntries, dividendMonths, dividendStocks, dividendTotal, type DividendEntry } from '../lib/dividend-metrics.mjs';
+import { compareStocks, isTaiwanStock, parseBudget, type Ranking } from '../lib/dividend-returns';
+import type { MarketCache } from '../lib/portfolio-api';
+import { DividendComparison, dividendDisplay, DividendPerformance, useDividendMarket } from './dividend-comparison';
 
-type Props = { rows: (string | number | null)[][]; hidden: boolean; loading?: boolean; at?: string; exportCSV: () => void };
-export default function Dividends({ rows, hidden, loading, at, exportCSV }: Props) {
+type Rows = (string | number | null)[][];
+type Props = {
+  rows: Rows; holdings?: Rows; trades: Rows; holdingsAt?: number; marketCache?: MarketCache;
+  hidden: boolean; loading?: boolean; at?: string; exportCSV: () => void;
+};
+export default function Dividends({ rows, holdings, trades, holdingsAt, marketCache, hidden, loading, at, exportCSV }: Props) {
   const entries = useMemo(() => dividendEntries(rows), [rows]);
   const years = [...new Set(entries.map(entry => entry.year))].sort().reverse();
   const [chosenYear, setChosenYear] = useState('');
@@ -14,20 +21,29 @@ export default function Dividends({ rows, hidden, loading, at, exportCSV }: Prop
   const [month, setMonth] = useState<number | null>(null);
   const [query, setQuery] = useState('');
   const [code, setCode] = useState<string | null>(null);
+  const [ranking, setRanking] = useState<Ranking>('cashYield');
+  const [simulation, setSimulation] = useState<Ranking | null>(null);
+  const [budget, setBudget] = useState('100,000');
   const returnView = useRef<{ scroll: number; id: string } | null>(null);
   const scoped = entries.filter(entry => year === 'all' || entry.year === year);
   const months = dividendMonths(scoped);
   const stocks = dividendStocks(scoped);
-  const visibleStocks = stocks.filter(stock => `${stock.code} ${stock.name}`.toLowerCase().includes(query.trim().toLowerCase()));
+  const comparing = mode === 'stocks' || !!code;
+  const symbols = (holdings ?? []).filter(isTaiwanStock).map(row => dividendCode(row[0]));
+  const market = useDividendMarket(symbols, comparing, holdingsAt, marketCache);
+  const comparisons = comparing ? compareStocks({
+    holdings, trades, entries: at ? entries : undefined, year, market: market.history, budget: parseBudget(budget),
+  }) : [];
   const history = entries.filter(entry => entry.code === code);
-  const stock = history[0];
+  const stock = comparisons.find(item => item.code === code);
   const stockYears = [...new Set(history.map(entry => entry.year))].sort().reverse();
   const maximumYear = Math.max(1, ...stockYears.map(item => dividendTotal(history.filter(entry => entry.year === item))));
   const maximumMonth = Math.max(1, ...months.map(item => item.amount));
   const chartStep = 10 ** Math.floor(Math.log10(maximumMonth));
   const chartMaximum = Math.ceil(maximumMonth / chartStep) * chartStep;
   const monthlyEntries = scoped.filter(entry => month === null || entry.month === month);
-  const fmt = (value: number, decimals = 0) => hidden ? '••••' : value.toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+  const { amount } = dividendDisplay(hidden);
+  const fmt = (value: number, decimals = 0) => amount(value, decimals, true);
   const scopeLabel = year === 'all' ? '歷年' : `${year} 年`;
   const axisLabel = (value: number) => hidden ? '••••' : value >= 10000 ? `${(value / 10000).toLocaleString('en-US', { maximumFractionDigits: 1 })}萬` : fmt(value);
 
@@ -49,7 +65,8 @@ export default function Dividends({ rows, hidden, loading, at, exportCSV }: Prop
     {code ? <>
       <button className="text-button dividend-back" onClick={() => setCode(null)}><ArrowLeft size={17}/>返回股利總覽</button>
       <div className="dividend-stock-heading"><span className="dividend-icon"><Flower2 size={23}/></span><div><h2 id="dividend-stock-title" tabIndex={-1}>{stock?.name || code}</h2><p>{code} · 歷年股利</p></div></div>
-      <section className="dividend-summary" aria-label="單股歷年股利摘要"><span>歷年累計股利</span><strong><small>NT$</small>{fmt(dividendTotal(history))}</strong><p>{stockYears.length} 個年度 · {history.length} 筆配息</p></section>
+      <section className="dividend-summary" aria-label="單股歷年股利摘要"><span>歷年累計股利</span><strong><small>NT$</small>{at ? fmt(dividendTotal(history)) : '—'}</strong><p>{stockYears.length} 個年度 · {history.length} 筆配息{stock?.sold && ' · 已出清'}</p></section>
+      {stock && <DividendPerformance stock={stock} hidden={hidden} status={market} budget={budget} onBudget={setBudget} expanded={mode === 'stocks' && !!simulation}/>}
       <div className="section-heading outside"><h2>每年領到多少</h2><span>新台幣</span></div>
       <p className="dividend-date-note">依除息年度加總，展開查看每筆明細。</p>
       <section className="dividend-year-history" aria-label="單股歷年股利">
@@ -60,12 +77,18 @@ export default function Dividends({ rows, hidden, loading, at, exportCSV }: Prop
             <div className="dividend-year-records">{records.map(entry => record(entry, false))}</div>
           </details>;
         })}
-        {!history.length && empty('目前沒有這檔股票的股利', '返回總覽，查看其他股票。')}
+        {!history.length && empty(at ? '這檔股票尚無實領紀錄' : '股利資料尚未讀取', '同步後即可查看個人股利紀錄。')}
       </section>
     </> : <>
-      <div className="dividend-toolbar"><label><span className="sr-only">股利年度</span><select aria-label="股利年度" value={year} onChange={event => { setChosenYear(event.target.value); setMonth(null); }}><option value="all">全部年度</option>{years.map(item => <option value={item} key={item}>{item} 年</option>)}</select></label><button className="icon-button" aria-label="匯出股利記錄" onClick={exportCSV}><ArrowDownToLine size={18}/></button></div>
-      <section className="dividend-summary" aria-label="股利摘要"><span><Flower2 size={17}/>{scopeLabel}累計股利</span><strong><small>NT$</small>{at ? fmt(dividendTotal(scoped)) : '—'}</strong><p>{stocks.length} 檔股票 · {scoped.length} 筆配息</p></section>
-      <div className="segmented-control" aria-label="股利檢視"><button className={mode === 'months' ? 'selected' : ''} aria-pressed={mode === 'months'} onClick={() => setMode('months')}>每月總覽</button><button className={mode === 'stocks' ? 'selected' : ''} aria-pressed={mode === 'stocks'} onClick={() => setMode('stocks')}>依股票看</button></div>
+      <div className="segmented-control" aria-label="股利檢視">
+        <button className={mode === 'months' ? 'selected' : ''} aria-pressed={mode === 'months'} onClick={() => setMode('months')}>每月總覽</button>
+        <button className={mode === 'stocks' ? 'selected' : ''} aria-pressed={mode === 'stocks'} onClick={() => setMode('stocks')}>依股票看</button>
+      </div>
+      {(mode === 'months' || !simulation) && <div className="dividend-toolbar"><label><span className="sr-only">股利年度</span><select aria-label="股利年度" value={year} onChange={event => { setChosenYear(event.target.value); setMonth(null); }}><option value="all">全部年度</option>{years.map(item => <option value={item} key={item}>{item} 年</option>)}</select></label>
+        {mode === 'stocks' && <span className="return-received">實領股利 <strong>{at ? fmt(dividendTotal(scoped)) : '—'}</strong> 元</span>}
+        <button className="icon-button" aria-label="匯出股利記錄" onClick={exportCSV}><ArrowDownToLine size={18}/></button>
+      </div>}
+      {mode === 'months' && <section className="dividend-summary" aria-label="股利摘要"><span><Flower2 size={17}/>{scopeLabel}累計股利</span><strong><small>NT$</small>{at ? fmt(dividendTotal(scoped)) : '—'}</strong><p>{stocks.length} 檔股票 · {scoped.length} 筆配息</p></section>}
       {mode === 'months' ? <>
         <div className="section-heading outside"><h2>{year === 'all' ? '歷年同月份合計' : '1–12 月股利'}</h2><span>全部股票加總</span></div>
         <p className="dividend-date-note">依除息月份統計，非實際入帳月份。</p>
@@ -77,12 +100,12 @@ export default function Dividends({ rows, hidden, loading, at, exportCSV }: Prop
         <div className="section-heading outside dividend-record-heading"><h2>{month === null ? `${scopeLabel}配息明細` : `${month} 月配息明細`} <small>{monthlyEntries.length} 筆</small></h2>{month !== null && <button className="text-button" onClick={() => setMonth(null)}>清除月份<X size={13}/></button>}</div>
         {month !== null && <p className="dividend-month-total">{scopeLabel} {month} 月合計 <strong>{fmt(dividendTotal(monthlyEntries))}</strong></p>}
         <section className="stock-list" aria-label="股利配息明細">{monthlyEntries.map(entry => record(entry))}{!monthlyEntries.length && empty(!at ? '股利資料尚未讀取' : month ? `${month} 月沒有股利紀錄` : '目前沒有股利紀錄', '這裡顯示試算表既有紀錄，不預估未來配息。')}</section>
-      </> : <>
-        <div className="section-heading outside"><h2>{scopeLabel}各股股利</h2><span>點選看歷年</span></div>
-        <label className="search-field dividend-stock-search"><Search size={18}/><input aria-label="搜尋股利股票" placeholder="搜尋股票名稱或代號" value={query} onChange={event => setQuery(event.target.value)}/>{query && <button aria-label="清除股利搜尋" onClick={() => setQuery('')}><X size={16}/></button>}</label>
-        <section className="stock-list" aria-label="各股股利清單">{visibleStocks.map(item => <button className="holding-row dividend-stock-row" key={item.code} id={`dividend-stock-${item.code}`} aria-label={`查看${item.name} ${item.code}歷年股利`} onClick={() => openStock(item, `dividend-stock-${item.code}`)}><span className="holding-identity"><strong>{item.name}</strong><span>{item.code}<i/>{item.count} 筆配息</span></span><span className="holding-numbers"><strong>{fmt(item.amount)}</strong><small>查看歷年<ChevronRight size={12}/></small></span></button>)}{!visibleStocks.length && empty(at ? '沒有符合條件的股利股票' : '股利資料尚未讀取', query ? '試試其他股票名稱或代號。' : '同步後，就能查看各股的股利紀錄。')}</section>
-      </>}
+      </> : <DividendComparison stocks={comparisons} sort={simulation ?? ranking} onSort={simulation ? setSimulation : setRanking}
+        toggleSimulation={() => setSimulation(simulation ? null : 'annualCash')} status={market}
+        budget={budget} onBudget={setBudget} hidden={hidden} query={query} onQuery={setQuery}
+        open={item => openStock(item, 'dividend-stock-' + item.code)}
+        empty={empty(query ? '沒有符合條件的股票' : '目前沒有可比較的股票', query ? '試試其他股票名稱或代號。' : '同步後，就能查看各股的股利紀錄。')}/>}
     </>}
-    <p className="data-caption dividend-source-note">依試算表「實際領到股利」欄位加總，日期採除息日。<br/>未列出的未來股利不會估算；與庫存表可能有四捨五入差異。{at && <><br/>股利最後讀取 {at}</>}</p>
+    <p className="data-caption dividend-source-note">實領股利依試算表「實際領到股利」加總，日期採除息日。<br/>{mode === 'stocks' || code ? '市場比較採最近一年資料，歷史配息不保證未來收益。' : '與庫存表可能有四捨五入差異。'}{at && <><br/>股利最後讀取 {at}</>}</p>
   </div>;
 }

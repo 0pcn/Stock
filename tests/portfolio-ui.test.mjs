@@ -285,3 +285,97 @@ test('unread dividends do not imply a zero balance or enable empty month filters
   assert.ok([...document.querySelectorAll('.dividend-month')].every(el => el.disabled && el.querySelector('strong').textContent === '—'));
   assert.ok(document.body.textContent.includes('股利資料尚未讀取')); assert.deepEqual(p.calls, []);
 });
+
+const comparisonHistory = {
+  start: '2025-12-18', end: '2026-12-18',
+  quotes: {
+    '0050': { close: 100, opening: 125, cash: 8, source: '證交所' },
+    '9999': { close: 60, opening: 50, cash: 3, source: '證交所', name: '市場名稱' },
+  },
+};
+const comparisonSnapshot = async () => ({ persisted: true, sources: {
+  holdings: { rows: [...rows, ['9999', 9999, '上市', 3, 25, 60, 75]], savedAt },
+  dividends: { rows: dividendRows, savedAt },
+  transactions: { rows: [['日期'], ['2025-01-02', '0050', '測試 ETF', '上市', '買入', 1000, 90, 0, 0, 90000]], savedAt },
+} });
+const quotes = { load: async () => ({ savedAt: Date.now(), history: comparisonHistory }) };
+async function changeSelect(p, name, value) {
+  await act(async () => {
+    const select = document.querySelector('select[aria-label="' + name + '"]');
+    select.value = value;
+    select.dispatchEvent(new p.dom.window.Event('change', { bubbles: true }));
+  });
+}
+test('rankings and simulations include new positions, distinguish actual receipts and keep the chosen sort', async t => {
+  let reads = 0;
+  const p = await page(t, { saved: comparisonSnapshot, marketCache: { load: async () => { reads++; return quotes.load(); } } });
+  await p.clickText('股利');
+  assert.equal(reads, 0);
+  await p.clickText('依股票看');
+  assert.equal(reads, 1);
+  const first = () => document.querySelector('.return-row');
+  const primary = () => first().querySelector('.return-primary strong').textContent;
+  assert.equal(first().id, 'dividend-stock-0050');
+  assert.equal(primary(), '8.00%');
+  assert.match(first().textContent, /實領 900/);
+  assert.match(first().textContent, /每萬元股息800/);
+  assert.match(first().textContent, /含息報酬率-13.60%/);
+  assert.match(document.querySelector('#dividend-stock-2330').textContent, /已出清實領股利300/);
+  await changeSelect(p, '股利年度', '2025');
+  assert.equal(primary(), '8.00%');
+  assert.match(first().textContent, /實領 400/);
+  await changeSelect(p, '股利排行排序', 'totalReturn');
+  assert.equal(first().id, 'dividend-stock-9999');
+  assert.equal(primary(), '+26.00%');
+  assert.match(first().textContent, /市場名稱9999 · 實領 0/);
+  await p.clickText('預算試算');
+  await p.clickText('1 萬');
+  assert.equal(document.querySelector('[aria-label="投入預算"]').value, '10,000');
+  assert.equal(primary(), '800');
+  assert.match(first().textContent, /可買股數100/);
+  await changeSelect(p, '股利排行排序', 'requiredCapital');
+  assert.equal(primary(), '125,000');
+  await p.click('#dividend-stock-0050');
+  assert.equal(document.querySelector('.budget-detail').open, true);
+  assert.equal(document.querySelector('.personal-return strong').textContent, '+11.11%');
+  assert.match(document.querySelector('.budget-result').textContent, /買入金額10,000/);
+  await p.clickText('返回股利總覽');
+  assert.equal(primary(), '125,000');
+  await p.clickText('回到排行');
+  assert.equal(primary(), '+26.00%');
+  assert.equal(reads, 1);
+  assert.deepEqual(p.calls, []);
+});
+
+test('offline market refresh retains the dated results and hiding values removes ranking clues and simulation amounts', async t => {
+  const p = await page(t, { saved: comparisonSnapshot, marketCache: quotes });
+  await p.clickText('股利'); await p.clickText('依股票看');
+  Object.defineProperty(p.dom.window.navigator, 'onLine', { value: false });
+  await p.click('[aria-label="重新讀取市場行情"]');
+  const status = document.querySelector('.market-period').textContent;
+  assert.match(status, /2025\/12\/18 – 2026\/12\/18/);
+  assert.match(status, /顯示上次行情/);
+  assert.match(document.querySelector('.return-row').textContent, /8.00%/);
+  await p.clickText('預算試算');
+  await p.click('[aria-label="隱藏金額"]');
+  const budget = document.querySelector('[aria-label="投入預算"]');
+  assert.equal(budget.disabled, true);
+  assert.equal(budget.value, '••••');
+  assert.equal(document.querySelector('.return-rank'), null);
+  assert.doesNotMatch(document.querySelector('.return-comparison').textContent, /125,000|100,000|8\.00%/);
+  await p.click('#dividend-stock-0050');
+  assert.doesNotMatch(document.querySelector('.return-detail').textContent, /[\d.]+%|90,000|125,000/);
+  assert.deepEqual(p.calls, []);
+});
+
+test('tiny receipts and per-share dividends remain visible consistently across both views', async t => {
+  const small = [dividendRows[0], ['0050', '測試 ETF', '2026/3/1', .004, 100, .4]];
+  const p = await page(t, { saved: async () => ({ persisted: true, sources: {
+    holdings: { rows, savedAt }, dividends: { rows: small, savedAt },
+  } }), marketCache: quotes });
+  await p.clickText('股利');
+  assert.equal(document.querySelector('[aria-label="股利摘要"] strong').textContent, 'NT$0.4');
+  assert.match(document.querySelector('.dividend-record').textContent, /每股 0\.0040/);
+  await p.clickText('依股票看');
+  assert.match(document.querySelector('.return-row').textContent, /實領 0\.4/);
+});

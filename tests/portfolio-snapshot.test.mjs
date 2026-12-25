@@ -85,3 +85,116 @@ test('logout does not claim device data was deleted when persistent storage stop
   await api.read('holdings'); blocked = true;
   assert.equal((await api.logout()).status, 'storage_error'); assert.equal(signedOut, true);
 });
+
+const quote = { source: '證交所', name: '測試名稱', close: 24, opening: 25, cash: 0 };
+const market = {
+  start: '2025-12-18', end: '2026-12-18',
+  quotes: {
+    '0050': quote,
+    '6488': { source: 'FinMind', close: 120, opening: 80, cash: 1.25 },
+    '00400A': { source: '證交所', close: 12, opening: null, cash: null, issue: '缺少一年前收盤價' },
+  },
+};
+
+test('market results restore offline, preserving real zero dividends, unavailable rates and separate source dates', async () => {
+  const f = fixture(), cache = f.cache();
+  await cache.save('holdings', rows, now);
+  const first = createSavedPortfolioApi({ cache, api: {}, now: () => now + 1 });
+  const input = structuredClone(market);
+  assert.equal(await first.marketCache.save(input), true);
+  input.quotes['0050'].cash = 88;
+  const reopened = createSavedPortfolioApi({ cache: f.cache(), api: {} });
+  const saved = await reopened.marketCache.load();
+  assert.deepEqual(saved, { history: market, savedAt: now + 1 });
+  saved.history.quotes['0050'].cash = 99;
+  assert.deepEqual((await reopened.marketCache.load()).history, market);
+  assert.deepEqual((await reopened.saved()).sources, { holdings: { rows, savedAt: now } });
+});
+
+test('quote refreshes leave unsaved ledger rows intact and logout reports a blocked device clear', async () => {
+  const f = fixture(), actual = f.store();
+  let blocked = false;
+  const cache = createPortfolioSnapshot({ store: { update(...args) {
+    if (blocked) throw new Error('Storage blocked');
+    return actual.update(...args);
+  } } });
+  await cache.save('holdings', rows, now);
+  blocked = true;
+  assert.equal(await cache.save('holdings', [['recent']], now + 1), false);
+  blocked = false;
+  assert.equal(await cache.saveMarket(market, now + 2), true);
+  const saved = await cache.load();
+  assert.deepEqual(saved.sources.holdings.rows, [['recent']]);
+  assert.equal(saved.persisted, false);
+  assert.deepEqual((await f.cache().loadMarket()).history, market);
+  blocked = true;
+  assert.equal(await cache.clear(), false);
+  assert.equal(await cache.loadMarket(), undefined);
+});
+
+test('invalid quote data, extra personal fields and empty results cannot replace a valid snapshot', async () => {
+  const f = fixture(), cache = f.cache();
+  await cache.saveMarket(market, now);
+  for (const invalid of [
+    { ...market, start: '2025-02-30' }, { ...market, start: market.end },
+    { ...market, quotes: {} }, { ...market, quotes: { invalid: quote } },
+    { ...market, budget: 50000 }, { ...market, quotes: { '0050': { ...quote, access_token: 'secret' } } },
+    ...[{ close: 0 }, { opening: NaN }, { cash: -1 }, { cash: undefined }, { source: 'unknown' }, { name: {} }, { name: ' ' }]
+      .map(fields => ({ ...market, quotes: { '0050': { ...quote, ...fields } } })),
+  ]) assert.equal(await cache.saveMarket(invalid, now + 1), false);
+  assert.deepEqual(await f.cache().loadMarket(), { history: market, savedAt: now });
+});
+
+test('a corrupted market field neither discards the ledger nor prevents a later refresh', async () => {
+  const f = fixture(), store = f.store();
+  await f.cache().save('holdings', rows, now);
+  const saved = JSON.parse(await store.read(SPREADSHEET_ID));
+  saved.market = { history: { ...market, quotes: {} }, savedAt: now + 1000 };
+  await store.write(SPREADSHEET_ID, JSON.stringify(saved));
+  const cache = f.cache();
+  assert.equal(await cache.loadMarket(), undefined);
+  assert.deepEqual((await cache.load()).sources.holdings.rows, rows);
+  assert.equal(await cache.saveMarket(market, now), true);
+  assert.deepEqual((await f.cache().loadMarket()).history, market);
+});
+
+test('concurrent tabs retain both market and ledger changes and reject regressions in closing date or read time', async () => {
+  const f = fixture(), slow = f.cache(), fast = f.cache();
+  await Promise.all([slow.load(), fast.load()]);
+  await Promise.all([slow.save('holdings', rows, now), fast.saveMarket(market, now + 1)]);
+  assert.equal(await slow.saveMarket({ ...market, end: '2026-12-17' }, now + 2), false);
+  assert.equal(await slow.saveMarket(market, now), false);
+  const reopened = f.cache();
+  assert.deepEqual(await reopened.loadMarket(), { history: market, savedAt: now + 1 });
+  assert.deepEqual((await reopened.load()).sources.holdings.rows, rows);
+});
+
+test('logout clears quotes and an old request or another tab cannot put them back', async () => {
+  const f = fixture(), other = f.cache();
+  const api = createSavedPortfolioApi({ cache: f.cache(), api: { logout: async () => ({ status: 'success' }) } });
+  const old = api.marketCache;
+  await old.save(market);
+  await other.reload();
+  assert.deepEqual((await other.loadMarket()).history, market);
+  await api.logout();
+  assert.equal(await old.save(market), false);
+  assert.equal(await other.saveMarket(market, Date.now() + 1), false);
+  assert.equal(await other.loadMarket(), undefined);
+  assert.equal(await f.cache().loadMarket(), undefined);
+  assert.equal(await api.marketCache.save(market), true);
+  assert.equal(await old.load(), undefined);
+});
+
+test('storage events invalidate a pending tab market request, including one completed after reload', async () => {
+  const f = fixture(), events = new EventTarget();
+  const api = createSavedPortfolioApi({ cache: f.cache(), api: {}, events });
+  const unsubscribe = api.subscribe(() => {});
+  const before = api.marketCache;
+  await before.save(market);
+  await f.cache().clear();
+  events.dispatchEvent(Object.assign(new Event('storage'), { key: 'stockfolio.portfolio-cleared.v1:' + SPREADSHEET_ID }));
+  assert.equal(await api.marketCache.load(), undefined);
+  assert.equal(await before.save(market), false);
+  assert.equal(await f.cache().loadMarket(), undefined);
+  unsubscribe();
+});
