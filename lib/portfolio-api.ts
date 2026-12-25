@@ -1,3 +1,10 @@
+import type { MarketHistory } from './dividend-market';
+
+export type MarketCache = {
+  load(): Promise<{ savedAt: number; history: MarketHistory } | undefined>;
+  save(history: MarketHistory): Promise<boolean>;
+};
+
 export type Connection = { mode: 'local' | 'hosted' | 'pages'; configured?: boolean; connected?: boolean; configurationError?: string; signInPath?: string; signOutPath?: string; priceRefreshConfigured?: boolean; loginRemembered?: boolean; loginExpiresAt?: number };
 export type PortfolioApi = {
   status(): Promise<Connection>;
@@ -10,6 +17,7 @@ export type PortfolioApi = {
   subscribe?(listener: (reason?: 'cleared') => void): () => void;
   canRefresh?(): boolean;
   saved?(): Promise<SavedPortfolio>;
+  marketCache?: MarketCache;
   clearSaved?(): Promise<void>;
 };
 export type TransactionInput = { date: string; code: string; name: string; market: '上市' | '上櫃' | '美股'; action: '買入' | '賣出'; shares: number; price: number; fee: number | null; tax: number | null; note: string };

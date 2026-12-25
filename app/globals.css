@@ -150,7 +150,7 @@
 .clean-cards .dividend-summary > span { font-size: 13px; color: #536f43; }
 .clean-cards .dividend-summary > strong { font-size: clamp(30px, 8.6vw, 37px); color: #304f28; overflow-wrap: anywhere; }
 .clean-cards .dividend-summary p { font-size: 12px; color: #607651; }
-.clean-cards .dividends-view .segmented-control { margin-bottom: 21px; }
+.clean-cards .dividends-view .segmented-control { margin-bottom: 12px; }
 .clean-cards .dividends-view .segmented-control button { font-size: 13px; color: #647858; }
 .clean-cards .dividends-view .segmented-control button.selected { color: #35572b; }
 .clean-cards .dividends-view .section-heading.outside { margin-bottom: 8px; }
@@ -179,8 +179,6 @@
 .clean-cards .dividend-month-total strong { color: #36572c; font-size: 14px; }
 .clean-cards .dividend-record .holding-identity > span { flex-wrap: wrap; row-gap: 3px; white-space: normal; font-size: 11px; line-height: 1.5; }
 .clean-cards .dividend-record .holding-identity > small { display: block; white-space: normal; line-height: 1.7; }
-.clean-cards .dividend-stock-search { margin: 14px 0; }
-.clean-cards .dividend-stock-row { min-height: 85px; }
 .clean-cards .dividend-back { margin-bottom: 11px; min-height: 44px; font-size: 13px; color: #557644; }
 .clean-cards .dividend-stock-heading { display: flex; align-items: center; gap: 12px; margin: 0 0 19px; }
 .clean-cards .dividend-stock-heading h2 { font-size: 21px; color: #35572b; }
@@ -209,4 +207,86 @@
   .clean-cards .dividend-record { gap: 8px; }
   .clean-cards .dividend-record .holding-numbers { min-width: 75px; }
   .clean-cards .dividend-record .holding-numbers > strong { font-size: 16px; }
+}
+
+/* Dividend ranking: match the position list, with one aligned comparison row. */
+.return-received { flex: 1; color: #607651; font-size: 12px; text-align: right; min-width: 0; }
+.return-received strong { color: #35572b; font-size: 17px; overflow-wrap: anywhere; }
+.return-toolbar, .market-period, .return-filters, .return-row-top, .personal-return {
+  display: flex; align-items: center;
+}
+.return-toolbar h2, .return-block h2, .budget-detail summary { font-size: 17px; font-weight: 600; color: #304b2c; }
+.return-toolbar .icon-button { color: #61795a; }
+.return-mode { display: inline-flex; align-items: center; gap: 6px; padding: 0 13px; min-height: 42px; margin-left: auto;
+  border-radius: 12px; background: #e2ecd8; color: #3d602e; font-weight: 600; font-size: 13px; }
+.market-period { color: #5c7251; font-size: 12px; line-height: 1.6; margin: -3px 0 3px; justify-content: space-between; }
+.market-period span { display: block; }
+.market-period .icon-button { color: #55754b; }
+.market-notice, .income-budget p[role="alert"] { color: #934d21; }
+.return-filters { gap: 10px; margin: 6px 0 13px; }
+.return-filters .search-field { flex: 1; min-width: 0; padding: 0 12px; color: #6e815e; border-color: #dbe5d2; }
+.return-filters .search-field:focus-within, .income-budget label:focus-within { outline: 2px solid #88a879; }
+.return-filters .search-field input::placeholder { color: #768469; font-size: 13px; }
+.return-sort { position: relative; display: flex; align-items: center; color: #3f6232; }
+.return-sort svg { position: absolute; left: 12px; pointer-events: none; }
+.return-sort select { cursor: pointer; color: inherit; height: 46px; font-size: 13px; padding: 0 6px 0 33px;
+  border-radius: 12px; border: 1px solid #dbe5d2; background: white; font-weight: 500; }
+.return-row { width: 100%; display: block; padding: 14px 16px; border-bottom: 1px solid #e5ebdf;
+  text-align: left; color: #304b2c; overflow-wrap: anywhere; }
+.return-row:last-child { border-bottom: 0; }
+.return-row:focus-visible { outline-offset: -3px; }
+@media (hover: hover) { .return-row:hover { background: #f9fbf6; } }
+.return-row-top { gap: 10px; }
+.return-rank { width: 23px; height: 25px; flex-shrink: 0; line-height: 25px; text-align: center;
+  background: #eff4eb; border-radius: 7px; font-size: 12px; font-weight: 600; color: #567148; }
+.return-name { flex: 1; min-width: 0; }
+.return-name strong { display: block; font-size: 16px; line-height: 1.4; }
+.return-name > span { display: block; margin-top: 4px; font-size: 12px; line-height: 1.5; color: #65765e; }
+.return-primary { display: grid; text-align: right; gap: 3px; max-width: 43%; }
+.return-primary > span, .return-metric > span { color: #607554; font-size: 12px; }
+.return-primary strong { font-size: clamp(18px, 5vw, 21px); letter-spacing: -.25px; }
+.return-row-top > svg { color: #78906b; margin-left: -6px; }
+.return-row-grid, .return-detail-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 8px; }
+.return-row-grid { margin-top: 10px; padding: 8px 11px; border-radius: 9px; background: #f4f7f0; }
+.return-metric { display: grid; align-content: start; gap: 3px; }
+.return-metric > strong { font-size: 15px; line-height: 1.25; }
+.return-row-grid .return-metric:nth-child(2) { text-align: center; }
+.return-row-grid .return-metric:last-child { text-align: right; }
+.return-reason, .return-caption { display: block; margin-top: 10px; font-size: 12px; color: #65765e; line-height: 1.65; }
+.return-reason { color: #906033; }
+.income-budget { background: #e8f0df; padding: 16px; border-radius: 15px; margin-bottom: 14px; }
+.income-budget label { display: flex; align-items: center; padding: 0 13px; border: 1px solid #d9e3d0; border-radius: 11px; background: white; }
+.income-budget label span { font-size: 13px; white-space: nowrap; color: #526d44; }
+.income-budget input { width: 100%; padding: 12px 0 12px 8px; text-align: right; background: none; outline: none;
+  border: 0; color: #304b2c; font-weight: 600; font-size: 22px; font-variant-numeric: tabular-nums; }
+.income-budget p { font-size: 12px; color: #556d48; margin: 9px 0 0; line-height: 1.55; }
+.budget-choices { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-top: 10px; }
+.budget-choices button { border-radius: 9px; color: #48633b; min-height: 40px; background: #f9fbf6; border: 1px solid #dae5d0; }
+.budget-choices button[aria-pressed="true"] { color: white; background: #436735; border-color: #436735; }
+.return-detail { display: grid; gap: 12px; margin: 0 0 20px; }
+.return-block { background: white; border: 1px solid #dfe7d7; border-radius: 16px; padding: 17px 16px; min-width: 0; }
+.return-block h2, .budget-detail summary { font-size: 15px; }
+.return-block .market-period { margin-bottom: 6px; }
+.return-detail-grid { overflow-wrap: anywhere; }
+.return-detail-grid .return-metric > strong { font-size: 17px; }
+.return-block .return-caption:first-of-type { padding-top: 12px; border-top: 1px solid #e5ecdf; margin-top: 15px; }
+.personal-return { gap: 12px; flex-wrap: wrap; justify-content: space-between; }
+.personal-return > strong { font-size: 21px; }
+.budget-detail { padding: 0 16px; }
+.budget-detail summary { cursor: pointer; padding: 17px 0; }
+.budget-detail[open] { padding-bottom: 17px; }
+.budget-result { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 14px; }
+.return-formulas { margin: 20px 0 0; line-height: 1.75; }
+.return-formulas dt { color: #345a2c; font-weight: 600; margin-top: 12px; }
+.return-formulas dd { color: #52684a; font-size: 13px; margin: 3px 0 0; }
+@media (max-width: 360px) {
+  .return-row, .income-budget { padding: 13px 10px; }
+  .return-row-top { gap: 7px; }
+  .return-row-grid { padding: 8px; gap: 5px; }
+  .return-name strong { font-size: 15px; }
+  .return-metric > span, .return-name > span, .return-primary > span, .market-period { font-size: 11px; }
+  .return-detail-grid .return-metric > strong { font-size: 15px; }
+  .return-sort select { font-size: 12px; }
+  .return-received strong { font-size: 15px; }
+  .return-rank { width: 18px; font-size: 11px; }
 }
