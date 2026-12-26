@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { ArrowDownWideNarrow, Calculator, ChevronRight, CircleHelp, LoaderCircle, RefreshCw, Search, X } from 'lucide-react';
+import { ArrowDownWideNarrow, Calculator, ChevronDown, ChevronRight, CircleHelp, LoaderCircle, RefreshCw, Search, X } from 'lucide-react';
 import { readDividendMarket, type MarketHistory } from '../lib/dividend-market';
 import { incomeGoal, parseBudget, rankStocks, type ComparedStock, type Ranking } from '../lib/dividend-returns';
 import type { MarketCache } from '../lib/portfolio-api';
@@ -202,7 +202,10 @@ export function DividendComparison({ stocks, sort, onSort, toggleSimulation, sta
       <label className="search-field"><Search size={17}/><input aria-label="搜尋股利股票" placeholder="名稱或代號" value={query} onChange={event => onQuery(event.target.value)}/>
         {query && <button aria-label="清除股利搜尋" onClick={() => onQuery('')}><X size={15}/></button>}
       </label>
-      <label className="return-sort"><ArrowDownWideNarrow size={16}/>
+      <label className="return-sort">
+        <ArrowDownWideNarrow size={16} aria-hidden="true"/>
+        <span aria-hidden="true">{sortNames[sort]}</span>
+        <ChevronDown size={16} aria-hidden="true"/>
         <select aria-label="股利排行排序" value={sort} onChange={event => onSort(event.target.value as Ranking)}>
           {(simulate ? simulations : rankings).map(id => <option value={id} key={id}>{sortNames[id]}</option>)}
         </select>

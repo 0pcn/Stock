@@ -225,12 +225,15 @@
 .market-notice, .income-budget p[role="alert"] { color: #934d21; }
 .return-filters { gap: 10px; margin: 6px 0 13px; }
 .return-filters .search-field { flex: 1; min-width: 0; padding: 0 12px; color: #6e815e; border-color: #dbe5d2; }
-.return-filters .search-field:focus-within, .income-budget label:focus-within { outline: 2px solid #88a879; }
+.return-filters .search-field:focus-within, .return-sort:focus-within, .income-budget label:focus-within { outline: 2px solid #88a879; }
 .return-filters .search-field input::placeholder { color: #768469; font-size: 13px; }
-.return-sort { position: relative; display: flex; align-items: center; color: #3f6232; }
-.return-sort svg { position: absolute; left: 12px; pointer-events: none; }
-.return-sort select { cursor: pointer; color: inherit; height: 46px; font-size: 13px; padding: 0 6px 0 33px;
-  border-radius: 12px; border: 1px solid #dbe5d2; background: white; font-weight: 500; }
+.return-sort {
+  position: relative; display: flex; align-items: center; flex: none; gap: 8px;
+  min-height: 46px; padding: 0 10px; font-size: 13px; font-weight: 500; white-space: nowrap;
+  border: 1px solid #dbe5d2; border-radius: 12px; background: white; color: #3f6232;
+}
+/* Keep the native picker tappable across the entire label, including both icons. */
+.return-sort select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .return-row { width: 100%; display: block; padding: 14px 16px; border-bottom: 1px solid #e5ebdf;
   text-align: left; color: #304b2c; overflow-wrap: anywhere; }
 .return-row:last-child { border-bottom: 0; }
@@ -286,7 +289,7 @@
   .return-name strong { font-size: 15px; }
   .return-metric > span, .return-name > span, .return-primary > span, .market-period { font-size: 11px; }
   .return-detail-grid .return-metric > strong { font-size: 15px; }
-  .return-sort select { font-size: 12px; }
+  .return-sort { font-size: 12px; }
   .return-received strong { font-size: 15px; }
   .return-rank { width: 18px; font-size: 11px; }
 }
