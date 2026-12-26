@@ -339,7 +339,7 @@ test('rankings and simulations include new positions, distinguish actual receipt
   assert.equal(document.querySelector('.budget-detail').open, true);
   assert.equal(document.querySelector('.personal-return strong').textContent, '+11.11%');
   assert.match(document.querySelector('.budget-result').textContent, /買入金額10,000/);
-  await p.clickText('返回股利總覽');
+  await p.clickText('返回試算結果');
   assert.equal(primary(), '125,000');
   await p.clickText('回到排行');
   assert.equal(primary(), '+26.00%');
@@ -378,4 +378,29 @@ test('tiny receipts and per-share dividends remain visible consistently across b
   assert.match(document.querySelector('.dividend-record').textContent, /每股 0\.0040/);
   await p.clickText('依股票看');
   assert.match(document.querySelector('.return-row').textContent, /實領 0\.4/);
+});
+
+test('an independent budget page restores the ranking and keeps selected inventory separate from holdings', async t => {
+  let saved;
+  const p = await page(t, { saved: comparisonSnapshot, marketCache: quotes,
+    plannerStore: { read: () => saved, write: value => { saved = value; } } });
+  await p.clickText('股利');
+  await p.clickText('依股票看');
+  await changeSelect(p, '股利排行排序', 'totalReturn');
+  await p.clickText('預算試算');
+  assert.equal(window.location.hash, '#budget');
+  assert.equal(document.querySelector('.bottom-navigation'), null);
+  await p.clickText('從庫存選取');
+  await p.clickText('清除庫存勾選');
+  await p.click('.pick-row');
+  await p.clickText('確認變更');
+  assert.equal(document.querySelectorAll('.return-row').length, 1);
+  assert.equal(JSON.parse(saved).lists[0].items[0].code, '0050');
+  await p.clickText('資金分配');
+  assert.equal(document.querySelector('.weight-line input').value, '100');
+  assert.match(document.querySelector('.plan-total').textContent, /8,000/);
+  await p.clickText('回到排行');
+  assert.equal(document.querySelector('[aria-label="股利排行排序"]').value, 'totalReturn');
+  assert.ok(document.querySelector('#dividend-stock-9999'));
+  assert.deepEqual(p.calls, []);
 });

@@ -136,12 +136,12 @@ function adjustedQuote(source: MarketQuote['source'], close: number, opening: nu
   return { source, close, opening: opening / units, cash: cash / units };
 }
 
-async function request<T>(url: string, fetcher: typeof fetch, signal: AbortSignal, retry = false): Promise<T> {
+async function request<T>(url: string, fetcher: typeof fetch, signal: AbortSignal, retry = false, timeout = 8000): Promise<T> {
   const controller = new AbortController();
   const abort = () => controller.abort();
   signal.throwIfAborted();
   signal.addEventListener('abort', abort, { once: true });
-  const timer = setTimeout(abort, 8000);
+  const timer = setTimeout(abort, timeout);
   try {
     const response = await fetcher(url, {
       signal: controller.signal, credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error', cache: 'no-store',
@@ -191,23 +191,49 @@ async function otcQuote(code: string, start: string, end: string, fetcher: typeo
   return adjustedQuote('FinMind', close, opening, distributions.map(row => ({ date: row.date, cash: decimal(row.stock_and_cache_dividend), factor: 1 })));
 }
 
-export async function readDividendMarket(codes: string[], signal: AbortSignal, fetcher: typeof fetch = window.fetch.bind(window)): Promise<MarketHistory> {
-  const get: GetReport = (path, params) => request<Report>(
-    'https://www.twse.com.tw/rwd/zh/' + path + '?' + new URLSearchParams({ ...params, response: 'json' }), fetcher, signal, true,
-  );
+export type DistributionCache = { start: string; end: string; fetched: number; data: string[][] };
+
+async function distributions(get: GetReport, start: string, end: string, signal: AbortSignal) {
+  const load = (from: string, to: string) => actionsReport(get, 'exRight/TWT49U', from, to, '權值+息值');
+  try {
+    return await load(start, end);
+  } catch (error) {
+    // A slow annual report can exceed the timeout, especially in dividend season.
+    if (signal.aborted || !(error instanceof Error) || error.name !== 'AbortError') throw error;
+    const days = (Date.parse(end) - Date.parse(start)) / 86400000;
+    const cuts = [0, 1, 2, 3, 4].map(i => shift(start, Math.floor(days * i / 4)));
+    const chunks = await Promise.all(cuts.slice(1).map((date, i) => load(cuts[i], date)));
+    if (chunks.some(chunk => !chunk.length)) throw new Error('Missing distributions');
+    return chunks.flat();
+  }
+}
+
+export async function readDividendMarket(codes: string[], signal: AbortSignal,
+  fetcher: typeof fetch = window.fetch.bind(window), cache?: { current?: DistributionCache }): Promise<MarketHistory> {
+  const get: GetReport = (path, params) => {
+    const url = 'https://www.twse.com.tw/rwd/zh/' + path + '?' + new URLSearchParams({ ...params, response: 'json' });
+    if (path === 'exRight/TWT49U') {
+      const days = (Date.parse(parseDate(params.endDate)) - Date.parse(parseDate(params.startDate))) / 86400000;
+      return request<Report>(url, fetcher, signal, false, days < 100 ? 30000 : 8000);
+    }
+    return request<Report>(url, fetcher, signal, true);
+  };
   const latest = await closingPrices(get);
   if (!latest) throw new Error('No closing data');
   const { date: end, prices, names } = latest;
   const beginning = await openingPrices(get, end);
   const start = beginning.date;
+  const previous = cache?.current;
+  const fresh = previous && previous.start === start && previous.end === end && Date.now() - previous.fetched < 900000;
   const [events, splits, changes, reductions] = await Promise.all([
-    actionsReport(get, 'exRight/TWT49U', start, end, '權值+息值'),
+    fresh ? previous.data : distributions(get, start, end, signal),
     actionsReport(get, 'split/TWTCAU', start, end, 'ETF代號'),
     actionsReport(get, 'change/TWTB8U', start, end, '股票代號'),
     // The exchange's own API spells the path "reducation".
     actionsReport(get, 'reducation/TWTAUU', start, end, '減資原因'),
   ]);
   if (!events.length) throw new Error('Missing distributions');
+  if (cache && !fresh && !signal.aborted) cache.current = { start, end, fetched: Date.now(), data: events };
   const quotes: Record<string, MarketQuote> = {};
   const queue = [...new Set(codes.filter(code => /^\d{4,6}[A-Z]?$/.test(code)))];
   async function next() {
@@ -245,4 +271,28 @@ export async function readDividendMarket(codes: string[], signal: AbortSignal, f
     if (name) quote.name = name;
   }
   return { start, end, quotes };
+}
+
+export type Security = { code: string; name: string; market: '上市' | '上櫃'; etf: boolean };
+type Listing = { type: string; stock_id: string; stock_name: string; industry_category: string; date: string };
+
+export async function readDirectory(signal: AbortSignal, fetcher: typeof fetch = window.fetch.bind(window)) {
+  const response = await request<{ status: number; data: Listing[] }>(
+    'https://api.finmindtrade.com/api/v4/data?dataset=TaiwanStockInfo', fetcher, signal,
+  );
+  if (response.status !== 200 || !Array.isArray(response.data)) throw new Error('Missing security directory');
+  const securities = new Map<string, Security>();
+  // The directory includes historical names and delisted securities.
+  for (const type of ['twse', 'tpex']) {
+    const rows = response.data.filter(row => row.type === type && /^\d{4}-\d\d-\d\d$/.test(row.date));
+    const latest = rows.reduce((date, row) => row.date > date ? row.date : date, '');
+    for (const row of rows) {
+      const code = row.stock_id;
+      if (row.date !== latest || !/^\d{4,6}[A-Z]?$/.test(code) || !row.stock_name?.trim()) continue;
+      securities.set(code, { code, name: row.stock_name.trim(), market: type === 'twse' ? '上市' : '上櫃',
+        etf: /ETF/i.test(row.industry_category) || code.startsWith('00') });
+    }
+  }
+  if (!securities.size) throw new Error('Empty security directory');
+  return [...securities.values()].sort((a, b) => a.code.localeCompare(b.code));
 }

@@ -1,5 +1,5 @@
 const SCOPE = new URL(self.registration.scope).pathname;
-const CACHE = 'stockfolio-shell-v4-' + SCOPE;
+const CACHE = 'stockfolio-shell-v5-' + SCOPE;
 // Only public app files live here. Financial rows stay in device IndexedDB.
 const ASSETS = ['offline.html', 'privacy.html', 'icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'manifest.webmanifest'].map(path => SCOPE + path);
 const isShell = html => html.includes('id="root"') && html.includes(SCOPE + 'assets/');

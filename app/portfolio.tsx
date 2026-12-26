@@ -46,6 +46,7 @@ export default function Portfolio({ api = serverApi, baseUrl = '/' }: { api?: Po
   const [checking, setChecking] = useState(true);
   const [authError, setAuthError] = useState('');
   const [authNotice, setAuthNotice] = useState('');
+  const [planner, setPlanner] = useState(false);
   const [tab, setTab] = useState<Tab>('holdings');
   const [data, setData] = useState<Record<string, Source>>({});
   const [query, setQuery] = useState('');
@@ -98,7 +99,7 @@ export default function Portfolio({ api = serverApi, baseUrl = '/' }: { api?: Po
   function clearSession(signInPath?: string, keepSaved = Boolean(api.saved)) {
     generation.current++;
     setData(previous => keepSaved ? Object.fromEntries(Object.entries(previous).map(([key, source]) => [key, { ...source, loading: false }])) : {});
-    if (!keepSaved) { savedGeneration.current++; setRenewalDialog(false); holdingNavigation.current?.reset(); setHoldingCode(null); setTradeDetail(null); setTransactionOpen(false); setFiltersOpen(false); setConnectionInfo(false); setInstall(false); setTab('holdings'); setQuery(''); setMarket('全部'); }
+    if (!keepSaved) { setPlanner(false); savedGeneration.current++; setRenewalDialog(false); holdingNavigation.current?.reset(); setHoldingCode(null); setTradeDetail(null); setTransactionOpen(false); setFiltersOpen(false); setConnectionInfo(false); setInstall(false); setTab('holdings'); setQuery(''); setMarket('全部'); }
     setConnection(previous => previous ? { ...previous, connected: false, ...(signInPath ? { signInPath } : {}) } : null);
     setChecking(false); setSyncError(''); setSyncPhase(null);
   }
@@ -219,6 +220,29 @@ export default function Portfolio({ api = serverApi, baseUrl = '/' }: { api?: Po
     holdingNavigation.current = navigation;
     return () => { navigation.dispose(); holdingNavigation.current = null; };
   }, []);
+  useLayoutEffect(() => {
+    function route() {
+      const active = window.location.hash === '#budget';
+      setPlanner(active);
+      if (active) setTab('dividends');
+    }
+    route();
+    window.addEventListener('popstate', route);
+    window.addEventListener('hashchange', route);
+    return () => {
+      window.removeEventListener('popstate', route);
+      window.removeEventListener('hashchange', route);
+    };
+  }, []);
+  function openPlanner() {
+    window.history.pushState({ budgetFromDividends: true }, '', '#budget');
+    setPlanner(true);
+  }
+  function closePlanner() {
+    if (window.history.state?.budgetFromDividends) window.history.back();
+    else window.history.replaceState({}, '', window.location.pathname + window.location.search);
+    setPlanner(false);
+  }
   const detail = holdingCode ? records(data.holdings?.rows || []).find(row => normalizeCode(row[0]).toUpperCase() === holdingCode) || null : null;
   useLayoutEffect(() => {
     if (holdingCode) {
@@ -307,7 +331,11 @@ export default function Portfolio({ api = serverApi, baseUrl = '/' }: { api?: Po
     {toast && <div className="toast" role="status"><Check size={17}/>{toast}</div>}
   </div>;
 
-  return <div className="app-shell clean-cards"><header className="app-header"><div><span className="app-wordmark">藏股 <span>STOCKFOLIO</span></span><h1>{navigation.find(item => item.id === tab)?.title}</h1></div><div className="header-actions"><button className="icon-button" aria-label={hidden ? '顯示金額' : '隱藏金額'} onClick={() => setHidden(!hidden)}>{hidden ? <EyeOff size={20}/> : <Eye size={20}/>}</button><button className="icon-button sync-button" aria-label={updatesPrices ? '更新現價並同步' : '同步資料'} onClick={refresh} disabled={busy || signingIn || signingOut}><RefreshCw size={19} className={busy ? 'spin' : ''}/></button></div></header>
+  return <div className="app-shell clean-cards"><header className={planner ? 'app-header plan-header' : 'app-header'}>
+    {planner ? <>
+      <button className="plan-link" onClick={closePlanner}><ArrowLeft size={18}/>回到排行</button>
+      <h1 id="budget-title" tabIndex={-1}>預算試算</h1>
+    </> : <div><span className="app-wordmark">藏股 <span>STOCKFOLIO</span></span><h1>{navigation.find(item => item.id === tab)?.title}</h1></div>}<div className="header-actions"><button className="icon-button" aria-label={hidden ? '顯示金額' : '隱藏金額'} onClick={() => setHidden(!hidden)}>{hidden ? <EyeOff size={20}/> : <Eye size={20}/>}</button>{!planner && <button className="icon-button sync-button" aria-label={updatesPrices ? '更新現價並同步' : '同步資料'} onClick={refresh} disabled={busy || signingIn || signingOut}><RefreshCw size={19} className={busy ? 'spin' : ''}/></button>}</div></header>
     <main className="app-content">
       {tab !== 'holdings' && tab !== 'dividends' && api.saved && data.holdings?.savedAt && <section className="saved-data-note" aria-label="庫存資料時間"><div><ShieldCheck size={15}/><span>庫存最後讀取</span><time dateTime={new Date(data.holdings.savedAt).toISOString()}>{data.holdings.at}</time></div>{!connection.connected && <p>{authNotice || '顯示此裝置保存的資料，按更新時再連接 Google。'}</p>}{Object.values(data).some(source => source.savedLocally === false) && <p role="alert">部分資料尚未保存到此裝置，關閉後可能需要重新讀取。</p>}</section>}
 
@@ -345,12 +373,12 @@ export default function Portfolio({ api = serverApi, baseUrl = '/' }: { api?: Po
 
       {tab === 'dividends' && <>
         {errorPanel('dividends')}{errorPanel('holdings')}{errorPanel('transactions')}
-        <Dividends rows={data.dividends?.rows || []} holdings={loaded ? holds : undefined} holdingsAt={data.holdings?.savedAt} marketCache={api.marketCache}
+        <Dividends planner={planner} openPlanner={openPlanner} store={api.plannerStore} rows={data.dividends?.rows || []} holdings={loaded ? holds : undefined} holdingsAt={data.holdings?.savedAt} marketCache={api.marketCache}
           trades={trades} hidden={hidden} loading={data.dividends?.loading} at={data.dividends?.at} exportCSV={() => exportCSV('dividends')}/>
       </>}
       {tab === 'settings' && <><section className="account-card"><span className="account-avatar"><Leaf size={25}/></span><div><h2>我的投資帳戶</h2><p><span className="status-dot"/>{connection.connected ? 'Google 更新授權有效' : '本機庫存，免登入查看'}</p></div><ShieldCheck size={23}/></section><h2 className="group-title">顯示偏好</h2><section className="settings-group"><div className="settings-row"><span className="settings-icon"><ChartNoAxesCombined size={19}/></span><div><strong>分析報酬率包含股利</strong><p>套用於分析頁，首頁固定顯示未實現損益</p></div>{includeToggle}</div><div className="settings-row"><span className="settings-icon"><EyeOff size={19}/></span><div><strong>隱藏財務數字</strong><p>隱藏金額、報酬率與持有股數</p></div><label className="switch-label"><input type="checkbox" aria-label="隱藏財務數字" checked={hidden} onChange={event => setHidden(event.target.checked)}/><span className="switch"/></label></div></section><h2 className="group-title">資料與連線</h2><section className="settings-group">{api.saved && <div className="settings-row"><span className="settings-icon"><Wallet size={19}/></span><div><strong>此裝置的庫存</strong><p>{data.holdings?.savedLocally === false ? '庫存尚未保存，關閉後可能需要重新讀取' : data.holdings?.at ? `已保存 · ${data.holdings.at}` : '同步成功後會保存在此裝置'}</p></div></div>}{connection.mode === 'pages' && <div className="settings-row"><span className="settings-icon"><ShieldCheck size={19}/></span><div><strong>Google 更新授權</strong><p>{!connection.connected ? '仍可查看庫存，按更新時再授權' : connection.loginRemembered ? `本次授權有效至 ${new Date(connection.loginExpiresAt!).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false })}` : '本次授權未保存，更新時可能需要重新授權'}</p></div></div>}<a className="settings-row" href={sheetURL} target="_blank" rel="noreferrer"><span className="settings-icon"><Wallet size={19}/></span><div><strong>股票V2 試算表</strong><p>查看或編輯原始資料</p></div><ArrowUpRight size={18}/></a><button className="settings-row" onClick={refresh} disabled={busy}><span className="settings-icon"><RefreshCw size={19} className={busy ? 'spin' : ''}/></span><div><strong>{updatesPrices ? '更新現價並同步' : '同步試算表資料'}</strong><p>{data.holdings?.at ? `最近讀取 ${data.holdings.at}` : updatesPrices ? '先更新現價，再讀取最新庫存' : '讀取庫存、交易與股利'}</p></div><ChevronRight size={18}/></button>{api.login ? <button className="settings-row" onClick={() => void signIn(false, true)} disabled={signingIn}><span className="settings-icon"><GoogleMark/></span><div><strong>重新連接 Google</strong><p>切換帳號或更新授權</p></div><ArrowUpRight size={18}/></button> : <a className="settings-row" href={connection.signInPath || '/api/auth/google/start'} target="_top"><span className="settings-icon"><GoogleMark/></span><div><strong>重新連接 Google</strong><p>切換帳號或更新授權</p></div><ArrowUpRight size={18}/></a>}</section>{Object.keys(sourceNames).map(key => <div key={key}>{errorPanel(key)}</div>)}<h2 className="group-title">匯出資料</h2><section className="settings-group">{['holdings', 'transactions', 'dividends', 'realized'].map(source => <button className="settings-row" key={source} onClick={() => exportCSV(source)}><span className="settings-icon"><ArrowDownToLine size={18}/></span><div><strong>{sourceNames[source]}</strong></div><span className="row-suffix">CSV<ChevronRight size={16}/></span></button>)}</section><h2 className="group-title">讓藏股更順手</h2><section className="settings-group"><button className="settings-row" onClick={() => setInstall(true)}><span className="settings-icon"><Smartphone size={20}/></span><div><strong>加入主畫面</strong><p>輕點圖示，直接查看庫存</p></div><ChevronRight size={18}/></button></section><p className="privacy-caption"><ShieldCheck size={16}/>資料不會公開分享。{connection.mode === 'pages' ? '庫存與交易資料保存在此裝置，授權到期仍可查看；登出會清除保存的資料與授權。' : connection.mode === 'local' ? '授權資訊僅保存在本機伺服器。' : '授權資訊加密保存在伺服器。'}</p>{<button className="signout-button" onClick={() => void signOut()} disabled={signingOut}><LogOut size={18}/>{signingOut ? '正在登出' : (api.saved ? '登出並清除此裝置資料' : '登出帳戶')}</button>}<p className="app-signature">藏股 STOCKFOLIO<Leaf size={12}/></p></>}
     </main>
-    <nav className="bottom-navigation" aria-label="底部分頁導覽">{navigation.map(item => <button key={item.id} aria-current={tab === item.id ? 'page' : undefined} className={tab === item.id ? 'active' : ''} onClick={() => changeTab(item.id)}><span><item.icon size={22} strokeWidth={tab === item.id ? 2.2 : 1.7}/></span><span>{item.label}</span></button>)}</nav>
+    {!planner && <nav className="bottom-navigation" aria-label="底部分頁導覽">{navigation.map(item => <button key={item.id} aria-current={tab === item.id ? 'page' : undefined} className={tab === item.id ? 'active' : ''} onClick={() => changeTab(item.id)}><span><item.icon size={22} strokeWidth={tab === item.id ? 2.2 : 1.7}/></span><span>{item.label}</span></button>)}</nav>}
     {transactionOpen && <TransactionDialog api={api} suggestions={[...holds.map(row => [normalizeCode(row[0]), row[1], row[2]]), ...trades.map(row => [normalizeCode(row[1]), row[2], row[3]])]} close={() => setTransactionOpen(false)} connected={Boolean(connection.connected)} onAuthorized={() => checkSession()} onSaved={async inventoryUpdated => {
       const reads = await Promise.all(Object.keys(sourceNames).map(key => readSource(key)));
       setToast(inventoryUpdated ? '交易已儲存，庫存已重算' : '交易已儲存，庫存尚待更新');

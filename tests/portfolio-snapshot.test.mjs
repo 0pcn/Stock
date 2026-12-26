@@ -198,3 +198,19 @@ test('storage events invalidate a pending tab market request, including one comp
   assert.equal(await f.cache().loadMarket(), undefined);
   unsubscribe();
 });
+
+test('local budget settings survive reopen and are cleared on logout including stale handles', async () => {
+  const f = fixture(), values = new Map();
+  const getStorage = () => ({
+    getItem: key => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+    removeItem: key => values.delete(key),
+  });
+  const open = () => createSavedPortfolioApi({ api: { logout: async () => ({ status: 'success' }) }, getStorage, cache: f.cache() });
+  const first = open(), handle = first.plannerStore;
+  handle.write('saved');
+  assert.equal(open().plannerStore.read(), 'saved');
+  await first.logout();
+  handle.write('late');
+  assert.equal(open().plannerStore.read(), null);
+});

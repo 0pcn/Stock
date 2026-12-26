@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readDividendMarket } from '../lib/dividend-market.ts';
+import { readDirectory, readDividendMarket } from '../lib/dividend-market.ts';
 
 // Synthetic exchange reports. Do not need credentials, network or a real portfolio.
 const event = (code, day, value, kind = '息') => [day, code, '測試', '99', '98', value, kind];
@@ -26,7 +26,7 @@ function fixture() {
     const query = Object.fromEntries(searchParams);
     const key = query.dataset ?? (pathname.endsWith('/MI_INDEX') ? query.date ?? 'latest' : pathname.split('/').at(-1));
     calls.push({ origin, key, query, options });
-    const report = typeof reports[key] === 'function' ? reports[key]() : reports[key];
+    const report = typeof reports[key] === 'function' ? reports[key](query) : reports[key];
     return typeof report === 'number' ? new Response('', { status: report }) : Response.json(report);
   };
   const read = (codes = ['9101'], signal = new AbortController().signal) => readDividendMarket(codes, signal, fetcher);
@@ -190,4 +190,39 @@ test('retries a temporary exchange error only once, never rate limits or cancell
   controller.abort();
   await assert.rejects(read(['9101'], controller.signal), { name: 'AbortError' });
   assert.equal(calls.length, 1);
+});
+
+test('directory keeps current listed and OTC names, ETFs and leading zeroes', async () => {
+  const listing = (stock_id, stock_name, type, date) => ({ stock_id, stock_name, type, date });
+  const rows = [listing('0050', '舊名', 'twse', '2024-01-01'), listing('0050', '新版', 'twse', '2026-01-01'),
+    listing('00400A', '主動', 'twse', '2026-01-01'), listing('1234', '甲', 'tpex', '2025-12-31'),
+    listing('5678', '已下市', 'twse', '2024-01-01'), listing('9999', '其他', 'other', '2026-01-01')];
+  const result = await readDirectory(new AbortController().signal, async (url, options) => {
+    assert.equal(options.credentials, 'omit');
+    assert.equal(new URL(url).search, '?dataset=TaiwanStockInfo');
+    return Response.json({ status: 200, data: rows });
+  });
+  assert.deepEqual(result.map(s => [s.code, s.name, s.market, s.etf]), [
+    ['00400A', '主動', '上市', true], ['0050', '新版', '上市', true], ['1234', '甲', '上櫃', false],
+  ]);
+});
+
+test('a timed-out annual report falls back to four contiguous periods', async () => {
+  const { read, reports } = fixture();
+  const original = reports.TWT49U;
+  const periods = [];
+  reports.TWT49U = ({ startDate, endDate }) => {
+    if (startDate === range.startDate && endDate === range.endDate) throw new DOMException('timeout', 'AbortError');
+    periods.push([startDate, endDate]);
+    return { ...original, strDate: startDate, endDate, data: [event('9101', endDate, '1.25')] };
+  };
+  const result = await read();
+  assert.equal(periods.length, 4);
+  assert.equal(periods[0][0], range.startDate);
+  assert.equal(periods[3][1], range.endDate);
+  const time = date => Date.parse(date.replace(/^(....)(..)(..)$/, '$1-$2-$3'));
+  for (let i = 1; i < periods.length; i++) {
+    assert.equal(time(periods[i][0]) - time(periods[i-1][1]), 86400000);
+  }
+  assert.equal(result.quotes['9101'].cash, 5);
 });

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { dividendEntries } from '../lib/dividend-metrics.mjs';
-import { compareStocks, parseBudget, rankStocks, simulateIncome } from '../lib/dividend-returns.ts';
+import { allocate, evenWeights, compareStocks, parseBudget, rankStocks, simulateIncome } from '../lib/dividend-returns.ts';
 
 const position = (code, price, cost, count = 1000) => [
   code, '標的' + code, '上市', count, cost, price, count * cost, count * price,
@@ -131,4 +131,42 @@ test('floating-point ties share a rank and budgets below the cheapest share have
   const insufficient = compareStocks({ ...fixture, budget: 9, market });
   assert.ok(rankStocks(insufficient, 'annualCash', false).every(row => row.rank === null));
   assert.equal(rankStocks(insufficient, 'requiredCapital', false)[0].rank, 1);
+});
+
+test('a watchlist can mix held and never-owned symbols without inventing a cost basis', () => {
+  const targets = [{ code: '0050', name: 'ETF' }, { code: '8888', name: '自選上櫃' }];
+  const market = { ...fixture.market, quotes: { ...fixture.market.quotes,
+    '8888': { close: 25, opening: 20, cash: 2, source: 'FinMind' } } };
+  const stocks = compareStocks({ ...fixture, targets, market, goal: 60000 });
+  assert.equal(stocks.length, 2);
+  const extra = stocks[1];
+  assert.equal(extra.name, '自選上櫃');
+  assert.equal(extra.held, false);
+  assert.equal(extra.sold, false);
+  assert.equal(extra.costYield, null);
+  assert.equal(extra.annualCash, 800);
+  assert.equal(extra.requiredCapital, 750000);
+  assert.equal(extra.requiredShares, 30000);
+  assert.equal(rankStocks(stocks, 'totalReturn', false)[0].stock.code, '8888');
+  assert.equal(simulateIncome(25, 2, 10000, null).requiredCapital, null);
+});
+
+test('portfolio weights reconcile whole-share spending and reject incomplete or invalid allocations', () => {
+  const stocks = compareStocks(fixture).slice(0, 3);
+  assert.deepEqual(evenWeights(3), ['33.34', '33.33', '33.33']);
+  const plan = allocate(stocks, ['40', '30', '30'], 10001);
+  assert.equal(plan.balanced, true);
+  assert.deepEqual(plan.rows.map(row => row.shares), [40, 50, 75]);
+  assert.equal(plan.spent, 10000);
+  assert.equal(plan.remainder, 1);
+  assert.equal(plan.income, 470);
+  assert.equal(plan.yieldRate, .047);
+  for (const bad of ['31', '29', '-1', '30.001', '', 'x']) {
+    assert.equal(allocate(stocks, ['40','30', bad], 10001).income, null);
+  }
+  const missing = { ...stocks[2], cash: null, price: null };
+  const group = [stocks[0], missing];
+  assert.equal(allocate(group, ['50','50'], 10000).income, null);
+  assert.equal(allocate(group, ['100','0'], 10000).income, 800);
+  assert.equal(allocate(stocks, evenWeights(3), null).spent, null);
 });

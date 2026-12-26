@@ -18,6 +18,7 @@ export type PortfolioApi = {
   canRefresh?(): boolean;
   saved?(): Promise<SavedPortfolio>;
   marketCache?: MarketCache;
+  plannerStore?: { read(): string | null; write(value: string): void };
   clearSaved?(): Promise<void>;
 };
 export type TransactionInput = { date: string; code: string; name: string; market: '上市' | '上櫃' | '美股'; action: '買入' | '賣出'; shares: number; price: number; fee: number | null; tax: number | null; note: string };

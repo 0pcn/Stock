@@ -30,13 +30,14 @@ function quotient(amount: number, unit: number) {
   return Math.abs(count - nearest) <= Number.EPSILON * count * 2 ? nearest : count;
 }
 
-export function simulateIncome(price: number | null, cash: number | null, budget: number | null) {
+export function simulateIncome(price: number | null, cash: number | null, budget: number | null, goal: number | null = incomeGoal) {
   const unit = positive(price);
   const dividend = cash !== null && Number.isFinite(cash) && cash >= 0 ? cash : null;
   const shares = unit && budget && Number.isSafeInteger(budget) && budget > 0 ? Math.floor(quotient(budget, unit)) : null;
   const spent = shares !== null && unit ? Math.round(shares * unit * 100) / 100 : null;
   const annualCash = shares !== null && dividend !== null ? shares * dividend : null;
-  const requiredShares = dividend ? Math.ceil(quotient(incomeGoal, dividend)) : null;
+  const needed = dividend && goal && goal > 0 ? Math.ceil(quotient(goal, dividend)) : null;
+  const requiredShares = Number.isSafeInteger(needed) ? needed : null;
   return {
     shares, spent, annualCash, requiredShares,
     monthlyCash: annualCash !== null ? annualCash / 12 : null,
@@ -69,13 +70,15 @@ function personalPerformance(rows: Row[], holding: Row | undefined, dividends: n
 }
 
 export function compareStocks({
-  holdings, trades, entries, year, market, budget,
+  holdings, trades, entries, year, market, budget, targets, goal,
 }: {
   holdings: Row[] | undefined;
   trades: Row[];
   entries: DividendEntry[] | undefined;
   year: string;
   market?: MarketHistory;
+  targets?: { code: string; name: string }[];
+  goal?: number | null;
   budget: number | null;
 }) {
   const positions = new Map((holdings ?? []).map(row => [dividendCode(row[0]), row]));
@@ -91,9 +94,11 @@ export function compareStocks({
   }
   // Include non-payers and new positions. Retain prior recipients for the
   // history drill-down, even when the selected year has no matching record.
-  return [...new Set([...positions.keys(), ...history.keys()])].map(code => {
+  const names = new Map(targets?.map(item => [item.code, item.name]));
+  const codes = targets ? [...names.keys()] : [...new Set([...positions.keys(), ...history.keys()])];
+  return codes.map(code => {
     const holding = positions.get(code), stock = history.get(code), period = selected.get(code);
-    const taiwan = holding && isTaiwanStock(holding);
+    const taiwan = names.has(code) || (holding && isTaiwanStock(holding));
     const quote = taiwan ? market?.quotes[code] : undefined;
     const close = positive(quote?.close), opening = positive(quote?.opening);
     const price = close ?? (taiwan ? positive(holding?.[5]) : null);
@@ -105,18 +110,18 @@ export function compareStocks({
     const totalReturn = cash !== null && close && opening ? (close - opening + cash) / opening : null;
     const received = entries ? (period?.amount ?? 0) : null;
     const lifetime = entries ? (stock?.amount ?? 0) : null;
-    const name = [holding?.[1], stock?.name, quote?.name].find(candidate =>
+    const name = [holding?.[1], stock?.name, quote?.name, names.get(code)].find(candidate =>
       typeof candidate === 'string' && candidate.trim() && dividendCode(candidate) !== code);
     return {
       code, name: typeof name === 'string' ? name.trim() : code,
-      held: !!holding, sold: !!holdings && !holding, count: period?.count ?? 0, received, lifetime,
+      held: !!holding, simulated: !!targets, sold: !!holdings && !holding && !targets, count: period?.count ?? 0, received, lifetime,
       price, cost, quote, cash, cashYield, costYield, totalReturn,
       perTenThousand: cashYield === null ? null : cashYield * 10_000,
       sheetReturn: holding ? numeric(holding[14]) : null,
       performance: holdings ? personalPerformance(ledger.get(code) ?? [], holding, lifetime) : null,
-      reason: !holding ? (holdings ? '已出清' : '庫存未讀取') : !taiwan ? '僅支援台股' :
+      reason: !holding && !targets ? (holdings ? '已出清' : '庫存未讀取') : !taiwan ? '僅支援台股' :
         !quote ? '缺少行情' : quote.issue || (cash === null ? '資料不完整' : ''),
-      ...simulateIncome(price, cash, budget),
+      ...simulateIncome(price, cash, budget, goal),
     };
   });
 }
@@ -130,7 +135,7 @@ export function rankStocks(stocks: ComparedStock[], sort: Ranking, hidden: boole
     // Equally sized cash flows can differ by a floating-point rounding bit.
     return stock[sort] === null ? null : Number(stock[sort].toPrecision(14));
   };
-  const sorted = stocks.filter(stock => stock.held || stock.count > 0).sort((a, b) => {
+  const sorted = stocks.filter(stock => stock.simulated || stock.held || stock.count > 0).sort((a, b) => {
     // While hidden, even row order must not reveal a relative return or balance.
     if (!hidden) {
       const x = score(a), y = score(b);
@@ -148,4 +153,34 @@ export function rankStocks(stocks: ComparedStock[], sort: Ranking, hidden: boole
     if (!index || score(sorted[index - 1]) !== score(stock)) rank = index + 1;
     return { stock, rank };
   });
+}
+
+// Store allocation ratios in hundredths of a percent so thirds sum to 100%.
+export function evenWeights(count: number) {
+  return Array.from({ length: count }, (_, i) =>
+    String((Math.floor(10000 / count) + Number(i < 10000 % count)) / 100));
+}
+
+export function allocate(stocks: ComparedStock[], weights: string[], budget: number | null) {
+  const points = weights.map(raw => {
+    const text = raw.normalize('NFKC').trim();
+    return /^\d{1,3}(?:\.\d{0,2})?$/.test(text) && Number(text) <= 100 ? Math.round(Number(text) * 100) : null;
+  });
+  const valid = points.length === stocks.length && !points.includes(null);
+  const total = points.reduce<number>((sum, n) => sum + (n ?? 0), 0);
+  const rows = stocks.map((stock, i) => {
+    const weight = points[i];
+    const limit = budget && weight != null ? Math.floor(budget * weight / 10000) : null;
+    const result = simulateIncome(stock.price, stock.cash, limit);
+    if (limit === 0) Object.assign(result, { shares: 0, spent: 0, annualCash: 0, monthlyCash: 0 });
+    return { stock, weight, limit, ...result };
+  });
+  const balanced = valid && total === 10000;
+  const priced = balanced && !!budget && rows.every(r => r.spent !== null);
+  const spent = priced ? Math.round(rows.reduce((sum, r) => sum + (r.spent ?? 0), 0) * 100) / 100 : null;
+  const income = priced && rows.every(r => r.shares === 0 || r.annualCash !== null)
+    ? rows.reduce((sum, r) => sum + (r.annualCash ?? 0), 0) : null;
+  return { rows, valid, total, balanced, spent, income,
+    remainder: spent !== null && budget ? Math.round((budget - spent) * 100) / 100 : null,
+    yieldRate: spent && income !== null ? income / spent : null };
 }
